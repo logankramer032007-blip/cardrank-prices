@@ -1,0 +1,8 @@
+{
+  "name": "cardrank-prices",
+  "main": "src/index.js",
+  "compatibility_date": "2026-10-01",
+  "workers_dev": true,
+  "vars": { "ALLOWED_ORIGIN": "https://logankramer032007-blip.github.io" },
+  "kv_namespaces": [{ "binding": "CACHE","id": "1b08c00afc9c40ee9413f762aa55b4f8" }]
+}

@@ -1,0 +1,12 @@
+{
+  "name": "cardrank-prices",
+  "private": true,
+  "type": "module",
+  "scripts": { "deploy": "wrangler deploy", "dev": "wrangler dev" },
+  "devDependencies": { "wrangler": "^4.0.0" },
+  "cloudflare": { "bindings": {
+    "PPT_API_KEY": { "description": "Your free API key from pokemonpricetracker.com. Stored encrypted by Cloudflare." },
+    "ALLOWED_ORIGIN": { "description": "The CardRank site address. Leave as it is." },
+    "CACHE": { "description": "Saves prices for a week so free credits go further." }
+  } }
+}
