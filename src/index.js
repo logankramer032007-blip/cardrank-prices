@@ -16,6 +16,17 @@ export function summarize(data) {
   return { name: typeof card?.name === 'string' ? card.name.slice(0, 120) : '', until: /^\d{4}-\d\d-\d\d/.test(e?.dateRangeEnd || '') ? e.dateRangeEnd.slice(0, 10) : null, grades }
 }
 
+const WORN = ['Lightly Played', 'Moderately Played', 'Heavily Played', 'Damaged']
+/** Latest TCGplayer price for each worn condition, kept separate for every printing. */
+export function byCondition(data) {
+  const card = Array.isArray(data?.data) ? data.data[0] : data?.data, c = {}
+  for (const [printing, conds] of Object.entries(card?.priceHistory?.variants || {})) for (const k of WORN) {
+    const h = conds?.[k]?.history, last = Array.isArray(h) ? [...h].filter(x => num(x?.market)).sort((a, b) => String(a.date).localeCompare(String(b.date))).at(-1) : null, price = num(last?.market) ?? num(conds?.[k]?.latestPrice)
+    if (price && printing.length < 40) (c[printing] ??= {})[k] = price
+  }
+  return { c }
+}
+
 export default {
   async fetch(req, env, ctx) {
     const origins = String(env.ALLOWED_ORIGIN || '').split(',').map(s => s.trim()).filter(Boolean), origin = req.headers.get('Origin'), ok = origins.includes(origin)
@@ -24,22 +35,22 @@ export default {
     if (url.pathname === '/health') return send({ ok: true, key: !!env.PPT_API_KEY })
     if (!ok) return send({ error: 'origin' }, 403)
     if (req.method !== 'GET') return send({ error: 'method' }, 405)
-    const id = url.searchParams.get('id') || ''; if (url.pathname !== '/graded' || !/^[1-9]\d{0,8}$/.test(id)) return send({ error: 'id' }, 400)
-    const saved = await env.CACHE.get('c:' + id, 'json').catch(() => null), now = Date.now()
+    const id = url.searchParams.get('id') || ''; const worn = url.pathname === '/conditions'; if ((!worn && url.pathname !== '/graded') || !/^[1-9]\d{0,8}$/.test(id)) return send({ error: 'id' }, 400)
+    const slot = (worn ? 'w:' : 'c:') + id, saved = await env.CACHE.get(slot, 'json').catch(() => null), now = Date.now()
     if (saved && now - saved.at < FRESH) return send(saved)
     const fallback = (error, status) => saved ? send({ ...saved, stale: true }) : send({ error }, status)
     if (!env.PPT_API_KEY) return fallback('setup', 503)
     const pause = Number(await env.CACHE.get('pause').catch(() => 0)) || 0; if (pause > now) return fallback('limit', 429)
     const who = 'v:' + new Date(now).toISOString().slice(0, 10) + ':' + (req.headers.get('CF-Connecting-IP') || 'x'), used = Number(await env.CACHE.get(who).catch(() => 0)) || 0
     if (used >= NEW_PER_VISITOR) return fallback('limit', 429)
-    const r = await fetch(`https://www.pokemonpricetracker.com/api/v2/cards?tcgPlayerId=${id}&includeEbay=true&limit=1`, { headers: { Authorization: 'Bearer ' + env.PPT_API_KEY }, signal: AbortSignal.timeout(12000) }).catch(() => null)
+    const r = await fetch(`https://www.pokemonpricetracker.com/api/v2/cards?tcgPlayerId=${id}&${worn ? 'includeHistory=true&days=3' : 'includeEbay=true'}&limit=1`, { headers: { Authorization: 'Bearer ' + env.PPT_API_KEY }, signal: AbortSignal.timeout(12000) }).catch(() => null)
     const hold = s => env.CACHE.put('pause', String(now + s * 1000), { expirationTtl: Math.max(60, s) }).catch(() => {})
     if (r?.status === 429) { const s = Number(r.headers.get('Retry-After')); await hold(Math.min(86400, s > 0 ? s : 3600)); return fallback('limit', 429) }
     if (r?.status === 401 || r?.status === 403) { await hold(600); return fallback('key', 502) }
     if (!r || (!r.ok && r.status !== 404)) return fallback('provider', 502)
     let body = {}; if (r.ok) { try { body = await r.json() } catch { return fallback('provider', 502) } }
-    const out = { id: +id, at: now, ...summarize(body) }
-    ctx.waitUntil(Promise.all([env.CACHE.put('c:' + id, JSON.stringify(out), { expirationTtl: KEEP }), env.CACHE.put(who, String(used + 1), { expirationTtl: 90000 })]).catch(() => {}))
+    const out = { id: +id, at: now, ...(worn ? byCondition(body) : summarize(body)) }
+    ctx.waitUntil(Promise.all([env.CACHE.put(slot, JSON.stringify(out), { expirationTtl: KEEP }), env.CACHE.put(who, String(used + 1), { expirationTtl: 90000 })]).catch(() => {}))
     return send(out)
   }
 }
